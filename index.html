@@ -1,0 +1,211 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barcode Scanner</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px;background:#f1f5f9;font-family:Arial;color:#1e293b}
+.container{max-width:450px;margin:auto}
+header{text-align:center;margin:20px 0}
+header h2{font-size:26px}
+header p{color:#64748b}
+.card{background:white;padding:20px;border-radius:18px;margin-bottom:18px;box-shadow:0 3px 12px #00000008}
+button{width:100%;padding:16px;border:0;border-radius:12px;font-size:16px;font-weight:bold;margin-top:12px;cursor:pointer}
+.primary{background:#2563eb;color:white}
+.secondary{background:#e2e8f0;color:#1e40af}
+input{width:100%;padding:15px;border:1px solid #cbd5e1;border-radius:10px;font-size:18px;margin-top:12px;text-align:center;direction:ltr}
+.status{text-align:center;padding:14px;background:#f1f5f9;border-radius:10px;margin-top:12px}
+.result{text-align:center;direction:ltr;font-size:20px;font-weight:bold;word-break:break-all;padding:12px}
+.count{text-align:center;font-size:34px;color:#2563eb;font-weight:bold}
+.hidden{display:none}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<header>
+<h2>📦 Barcode Scanner</h2>
+<p>امسح الباركود واحفظه في Google Sheets</p>
+</header>
+
+<div class="card">
+<h3>📷 المسح بالكاميرا</h3>
+<div id="reader"></div>
+<button class="primary" id="start" onclick="startScan()">بدء المسح</button>
+<button class="secondary hidden" id="next" onclick="startScan()">مسح التالي</button>
+<div class="status" id="status">الكاميرا متوقفة</div>
+</div>
+
+<div class="card">
+<h3>⌨️ الإدخال اليدوي</h3>
+<input id="manual" type="text" placeholder="أدخل رقم الباركود">
+<button class="primary" onclick="manualSave()">حفظ الباركود</button>
+</div>
+
+<div class="card">
+<h3>آخر عملية مسح</h3>
+<div class="result" id="last">---</div>
+<div class="status" id="saveStatus">في انتظار المسح</div>
+</div>
+
+<div class="card">
+<div class="count" id="count">0</div>
+<p style="text-align:center;color:#64748b">عدد عمليات المسح في هذه الجلسة</p>
+</div>
+
+</div>
+
+<script>
+
+// ضع رابط Google Apps Script هنا
+const SCRIPT_URL = "PUT_YOUR_GOOGLE_SCRIPT_URL_HERE";
+
+let scanner;
+let running = false;
+let saving = false;
+let total = 0;
+
+const formats = [
+Html5QrcodeSupportedFormats.EAN_13,
+Html5QrcodeSupportedFormats.EAN_8,
+Html5QrcodeSupportedFormats.UPC_A,
+Html5QrcodeSupportedFormats.UPC_E,
+Html5QrcodeSupportedFormats.CODE_128,
+Html5QrcodeSupportedFormats.CODE_39,
+Html5QrcodeSupportedFormats.ITF,
+Html5QrcodeSupportedFormats.QR_CODE
+];
+
+scanner = new Html5Qrcode("reader",{
+formatsToSupport:formats,
+verbose:false
+});
+
+async function startScan(){
+
+if(running || saving)return;
+
+try{
+
+document.getElementById("status").innerText="جاري تشغيل الكاميرا...";
+document.getElementById("start").classList.add("hidden");
+document.getElementById("next").classList.add("hidden");
+
+await scanner.start(
+{facingMode:"environment"},
+{fps:10,qrbox:{width:260,height:130}},
+async(code)=>{
+
+if(!running || saving)return;
+
+running=false;
+saving=true;
+
+try{
+await scanner.stop();
+await saveBarcode(code);
+}catch(e){
+document.getElementById("status").innerText="تعذر إيقاف الكاميرا";
+}finally{
+saving=false;
+}
+
+}
+);
+
+running=true;
+document.getElementById("status").innerText="وجّه الكاميرا نحو الباركود";
+
+}catch(e){
+
+document.getElementById("status").innerText="تعذر فتح الكاميرا. تحقق من إذن الكاميرا.";
+
+document.getElementById("start").classList.remove("hidden");
+console.error(e);
+
+}
+}
+
+async function saveBarcode(code){
+
+code=String(code).trim();
+
+if(!code)return;
+
+if(!SCRIPT_URL.startsWith("https://script.google.com/")){
+alert("يجب إضافة رابط Google Apps Script أولاً");
+document.getElementById("next").classList.remove("hidden");
+return;
+}
+
+document.getElementById("saveStatus").innerText="جاري إرسال البيانات...";
+
+try{
+
+await fetch(SCRIPT_URL,{
+method:"POST",
+mode:"no-cors",
+headers:{
+"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"
+},
+body:"barcode="+encodeURIComponent(code)
+});
+
+total++;
+
+document.getElementById("count").innerText=total;
+document.getElementById("last").innerText=code;
+
+document.getElementById("saveStatus").innerText="تم إرسال طلب الحفظ بنجاح";
+document.getElementById("status").innerText="يمكنك مسح المنتج التالي";
+
+document.getElementById("next").classList.remove("hidden");
+
+}catch(e){
+
+document.getElementById("saveStatus").innerText="تعذر الاتصال. تحقق من الإنترنت";
+document.getElementById("next").classList.remove("hidden");
+
+throw e;
+
+}
+}
+
+async function manualSave(){
+
+if(saving)return;
+
+let input=document.getElementById("manual");
+let code=input.value.trim();
+
+if(!code){
+alert("أدخل رقم الباركود");
+return;
+}
+
+saving=true;
+
+try{
+await saveBarcode(code);
+input.value="";
+}catch(e){
+console.error(e);
+}finally{
+saving=false;
+}
+
+}
+
+document.getElementById("manual").addEventListener("keydown",e=>{
+if(e.key==="Enter")manualSave();
+});
+
+</script>
+</body>
+</html>
