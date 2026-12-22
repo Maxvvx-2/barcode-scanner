@@ -1,125 +1,538 @@
 
-/**
- * Barcode Scanner
- * Google Apps Script Backend
- */
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
 
-const SHEET_NAME = "Scans";
+<head>
 
-/**
- * فتح واجهة التطبيق
- */
-function doGet() {
-  return HtmlService
-    .createHtmlOutputFromFile("Index")
-    .setTitle("Barcode Scanner")
-    .addMetaTag("viewport", "width=device-width, initial-scale=1");
+<meta charset="UTF-8">
+
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+
+<title>Barcode Scanner</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<style>
+
+* {
+  box-sizing: border-box;
 }
 
-/**
- * إنشاء ورقة البيانات وتجهيز الأعمدة
- */
-function getScanSheet() {
-
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-  let sheet = ss.getSheetByName(SHEET_NAME);
-
-  if (!sheet) {
-    sheet = ss.insertSheet(SHEET_NAME);
-  }
-
-  // إنشاء العناوين إذا كانت الورقة فارغة
-  if (sheet.getLastRow() === 0) {
-
-    sheet.getRange(1, 1, 1, 3).setValues([[
-      "Barcode",
-      "Date & Time",
-      "Status"
-    ]]);
-
-    sheet.setFrozenRows(1);
-
-    sheet.getRange("A1:C1")
-      .setFontWeight("bold");
-  }
-
-  // ضمان وجود عمود Status في الورقة القديمة
-  if (!sheet.getRange("C1").getValue()) {
-
-    sheet.getRange("C1").setValue("Status");
-
-    sheet.getRange("C1")
-      .setFontWeight("bold");
-  }
-
-  // تنسيق الأعمدة
-  sheet.getRange("A:A").setNumberFormat("@");
-
-  sheet.getRange("B:B")
-    .setNumberFormat("yyyy-MM-dd HH:mm:ss");
-
-  return sheet;
+body {
+  margin: 0;
+  padding: 20px;
+  background: #f1f5f9;
+  font-family: Arial, sans-serif;
+  color: #1e293b;
 }
 
-/**
- * حفظ الباركود في Google Sheets
- */
-function saveBarcode(barcode) {
+.container {
+  max-width: 450px;
+  margin: auto;
+}
 
-  barcode = String(barcode || "").trim();
+header {
+  text-align: center;
+  margin: 20px 0;
+}
 
-  // التحقق من البيانات
-  if (!barcode) {
-    throw new Error("رقم الباركود فارغ");
-  }
+header h2 {
+  font-size: 26px;
+}
 
-  if (barcode.length > 100) {
-    throw new Error("رقم الباركود طويل جداً");
-  }
+header p {
+  color: #64748b;
+}
 
-  const lock = LockService.getScriptLock();
+.card {
+  background: white;
+  padding: 20px;
+  border-radius: 18px;
+  margin-bottom: 18px;
+  box-shadow: 0 3px 12px #00000008;
+}
 
-  lock.waitLock(10000);
+button {
+  width: 100%;
+  padding: 16px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: bold;
+  margin-top: 12px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.primary {
+  background: #2563eb;
+  color: white;
+}
+
+.secondary {
+  background: #e2e8f0;
+  color: #1e40af;
+}
+
+input {
+  width: 100%;
+  padding: 15px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 18px;
+  margin-top: 12px;
+  text-align: center;
+  direction: ltr;
+}
+
+.status {
+  text-align: center;
+  padding: 14px;
+  background: #f1f5f9;
+  border-radius: 10px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.result {
+  text-align: center;
+  direction: ltr;
+  font-size: 20px;
+  font-weight: bold;
+  word-break: break-all;
+  padding: 12px;
+}
+
+.count {
+  text-align: center;
+  font-size: 34px;
+  color: #2563eb;
+  font-weight: bold;
+}
+
+.hidden {
+  display: none;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<header>
+
+<h2>📦 Barcode Scanner</h2>
+
+<p>امسح الباركود واحفظه في Google Sheets</p>
+
+</header>
+
+
+<!-- الكاميرا -->
+
+<div class="card">
+
+<h3>📷 المسح بالكاميرا</h3>
+
+<div id="reader"></div>
+
+<button
+class="primary"
+id="start"
+onclick="startScan()">
+
+بدء المسح
+
+</button>
+
+<button
+class="secondary hidden"
+id="next"
+onclick="startScan()">
+
+مسح التالي
+
+</button>
+
+<div class="status" id="status">
+الكاميرا متوقفة
+</div>
+
+</div>
+
+
+<!-- الإدخال اليدوي -->
+
+<div class="card">
+
+<h3>⌨️ الإدخال اليدوي</h3>
+
+<input
+id="manual"
+type="text"
+placeholder="أدخل رقم الباركود"
+autocomplete="off">
+
+<button
+class="primary"
+id="manualButton"
+onclick="manualSave()">
+
+حفظ الباركود
+
+</button>
+
+</div>
+
+
+<!-- آخر عملية -->
+
+<div class="card">
+
+<h3>آخر عملية مسح</h3>
+
+<div class="result" id="last">---</div>
+
+<div class="status" id="saveStatus">
+في انتظار المسح
+</div>
+
+</div>
+
+
+<!-- العدد -->
+
+<div class="card">
+
+<div class="count" id="count">0</div>
+
+<p style="text-align:center;color:#64748b">
+عدد عمليات الحفظ الناجحة في هذه الجلسة
+</p>
+
+</div>
+
+</div>
+
+
+<script>
+
+// متغيرات التطبيق
+
+let scanner;
+
+let running = false;
+
+let saving = false;
+
+let total = 0;
+
+
+// أنواع الباركود المدعومة
+
+const formats = [
+
+  Html5QrcodeSupportedFormats.EAN_13,
+
+  Html5QrcodeSupportedFormats.EAN_8,
+
+  Html5QrcodeSupportedFormats.UPC_A,
+
+  Html5QrcodeSupportedFormats.UPC_E,
+
+  Html5QrcodeSupportedFormats.CODE_128,
+
+  Html5QrcodeSupportedFormats.CODE_39,
+
+  Html5QrcodeSupportedFormats.ITF,
+
+  Html5QrcodeSupportedFormats.QR_CODE
+
+];
+
+
+// إنشاء قارئ الباركود
+
+scanner = new Html5Qrcode("reader", {
+
+  formatsToSupport: formats,
+
+  verbose: false
+
+});
+
+
+// تحديث حالة الواجهة
+
+function updateStatus(element, message) {
+
+  document.getElementById(element).innerText = message;
+
+}
+
+
+// بدء المسح
+
+async function startScan() {
+
+  if (running || saving) return;
 
   try {
 
-    const sheet = getScanSheet();
+    updateStatus("status", "جاري تشغيل الكاميرا...");
 
-    const now = new Date();
+    document.getElementById("start")
+      .classList.add("hidden");
 
-    // تحديد السطر الجديد
-    const nextRow = sheet.getLastRow() + 1;
+    document.getElementById("next")
+      .classList.add("hidden");
 
-    // تجهيز تنسيق الباركود
-    sheet.getRange(nextRow, 1)
-      .setNumberFormat("@");
 
-    // حفظ البيانات الثلاثة
-    sheet.getRange(nextRow, 1, 1, 3)
-      .setValues([[
-        barcode,
-        now,
-        "Pending"
-      ]]);
+    await scanner.start(
 
-    SpreadsheetApp.flush();
+      { facingMode: "environment" },
 
-    // إرجاع نتيجة الحفظ
-    return {
-      success: true,
-      barcode: barcode,
-      status: "Pending",
-      date: Utilities.formatDate(
-        now,
-        Session.getScriptTimeZone(),
-        "yyyy-MM-dd HH:mm:ss"
-      )
-    };
+      {
+        fps: 10,
+        qrbox: {
+          width: 260,
+          height: 130
+        }
+      },
+
+      async (code) => {
+
+        if (!running || saving) return;
+
+        running = false;
+
+        saving = true;
+
+        try {
+
+          await scanner.stop();
+
+          await saveBarcode(code);
+
+        } catch (error) {
+
+          console.error(error);
+
+          updateStatus(
+            "status",
+            "حدث خطأ أثناء المسح أو الحفظ"
+          );
+
+          document.getElementById("next")
+            .classList.remove("hidden");
+
+        } finally {
+
+          saving = false;
+
+        }
+
+      }
+
+    );
+
+    running = true;
+
+    updateStatus(
+      "status",
+      "وجّه الكاميرا نحو الباركود"
+    );
+
+  } catch (error) {
+
+    running = false;
+
+    updateStatus(
+      "status",
+      "تعذر فتح الكاميرا. تحقق من إذن الكاميرا."
+    );
+
+    document.getElementById("start")
+      .classList.remove("hidden");
+
+    console.error(error);
+
+  }
+
+}
+
+
+// حفظ الباركود عبر Google Apps Script
+
+function saveBarcode(code) {
+
+  code = String(code || "").trim();
+
+  if (!code) {
+
+    return Promise.reject(
+      new Error("رقم الباركود فارغ")
+    );
+
+  }
+
+  updateStatus(
+    "saveStatus",
+    "جاري إرسال البيانات..."
+  );
+
+
+  return new Promise((resolve, reject) => {
+
+    google.script.run
+
+      .withSuccessHandler((result) => {
+
+        // التأكد من نجاح الحفظ فعلياً
+
+        if (!result || result.success !== true) {
+
+          const error = new Error(
+            result?.error || "فشل حفظ الباركود"
+          );
+
+          updateStatus(
+            "saveStatus",
+            error.message
+          );
+
+          reject(error);
+
+          return;
+
+        }
+
+
+        // تحديث البيانات بعد نجاح الحفظ فقط
+
+        total++;
+
+        document.getElementById("count")
+          .innerText = total;
+
+        document.getElementById("last")
+          .innerText = result.barcode;
+
+        updateStatus(
+          "saveStatus",
+          "تم الحفظ بنجاح - Pending"
+        );
+
+        updateStatus(
+          "status",
+          "يمكنك مسح المنتج التالي"
+        );
+
+        document.getElementById("next")
+          .classList.remove("hidden");
+
+
+        resolve(result);
+
+      })
+
+
+      .withFailureHandler((error) => {
+
+        console.error(
+          "Save error:",
+          error
+        );
+
+        updateStatus(
+          "saveStatus",
+          "فشل الحفظ: " +
+          (error.message || "خطأ غير معروف")
+        );
+
+        document.getElementById("next")
+          .classList.remove("hidden");
+
+
+        reject(error);
+
+      })
+
+
+      .saveBarcode(code);
+
+  });
+
+}
+
+
+// الحفظ اليدوي
+
+async function manualSave() {
+
+  if (saving) return;
+
+  const input = document.getElementById("manual");
+
+  const code = input.value.trim();
+
+  if (!code) {
+
+    alert("أدخل رقم الباركود");
+
+    return;
+
+  }
+
+  saving = true;
+
+  document.getElementById("manualButton")
+    .disabled = true;
+
+  try {
+
+    await saveBarcode(code);
+
+    input.value = "";
+
+  } catch (error) {
+
+    console.error(error);
 
   } finally {
 
-    lock.releaseLock();
+    saving = false;
+
+    document.getElementById("manualButton")
+      .disabled = false;
 
   }
+
 }
+
+
+// الحفظ عند الضغط على Enter
+
+document.getElementById("manual")
+  .addEventListener("keydown", (event) => {
+
+    if (event.key === "Enter") {
+
+      manualSave();
+
+    }
+
+  });
+
+</script>
+
+</body>
+</html>
